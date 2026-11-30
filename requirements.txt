@@ -1,8 +1,12 @@
-# Tested on Windows x64 with Python 3.12 and an NVIDIA RTX 3080 Ti Laptop GPU.
-# Create an environment: python -m venv .venv
-# Install (PowerShell): .\.venv\Scripts\python.exe -m pip install -r requirements.txt
---extra-index-url https://download.pytorch.org/whl/cu124
+# Use Python 3.12 (arm64 on Apple Silicon).
+# Windows: python -m venv .venv
+#          .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# macOS:   python3.12 -m venv .venv
+#          .venv/bin/python -m pip install -r requirements.txt
 
-torch==2.6.0+cu124   # DQN training with CUDA 12.4
+# The Windows wheel includes CUDA 12.4. The macOS wheel supports Metal (MPS).
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124 ; sys_platform == "win32"
+torch==2.6.0 ; sys_platform == "darwin"
 numpy==2.5.5         # Maze observations and numerical operations
 matplotlib==3.11.2   # Learning curves and evaluation plots
