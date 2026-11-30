@@ -1,0 +1,8 @@
+# Tested on Windows x64 with Python 3.12 and an NVIDIA RTX 3080 Ti Laptop GPU.
+# Create an environment: python -m venv .venv
+# Install (PowerShell): .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cu124
+
+torch==2.6.0+cu124   # DQN training with CUDA 12.4
+numpy==2.5.5         # Maze observations and numerical operations
+matplotlib==3.11.2   # Learning curves and evaluation plots
