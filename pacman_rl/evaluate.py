@@ -61,12 +61,18 @@ def make_agent(name: str, weights: str | None, seed: int):
         if not weights:
             raise SystemExit("--agent linear needs --weights path/to/weights.json")
         return LinearQAgent.load(weights, epsilon=0.0, seed=seed)
+    if name == "dqn":
+        from .dqn import DQNAgent
+
+        if not weights:
+            raise SystemExit("--agent dqn needs --weights path/to/model.pt")
+        return DQNAgent.load(weights, epsilon=0.0, seed=seed)
     raise SystemExit(f"unknown agent {name!r}")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--agent", choices=["random", "greedy", "linear"], required=True)
+    p.add_argument("--agent", choices=["random", "greedy", "linear", "dqn"], required=True)
     p.add_argument("--weights", help="weights file for learned agents")
     p.add_argument("--layout", nargs="+", default=["medium"])
     p.add_argument("--episodes", type=int, default=100)

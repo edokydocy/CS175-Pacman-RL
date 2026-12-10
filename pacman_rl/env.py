@@ -311,17 +311,7 @@ class PacmanEnv(gym.Env):
         g.pos, g.direction = lay.step(g.pos, a), a
 
     def _obs(self) -> np.ndarray:
-        obs = np.zeros(self.observation_space.shape, dtype=np.float32)
-        h, w = self.layout.shape
-        obs[WALLS] = 1.0  # padding outside the maze counts as wall
-        obs[WALLS, :h, :w] = ~self.layout.open
-        obs[FOOD, :h, :w] = self.food
-        obs[CAPSULES, :h, :w] = self.capsules
-        obs[(PACMAN, *self.pacman)] = 1.0
-        for g in self.ghosts:
-            if not g.in_house:
-                obs[(SCARED_GHOSTS if g.scared else GHOSTS, *g.pos)] = 1.0
-        return obs
+        return observe(self, self.obs_shape)
 
     def _info(self) -> dict:
         return {
@@ -335,4 +325,23 @@ class PacmanEnv(gym.Env):
         }
 
 
-__all__ = ["PacmanEnv", "ACTIONS", "CHANNEL_NAMES", "DEFAULT_REWARDS", "UNREACHABLE"]
+def observe(env: PacmanEnv, shape: tuple[int, int]) -> np.ndarray:
+    """The 6-channel grid for ``env``'s current state, padded with walls to
+    ``shape``. Lets a network trained at one size play any maze that fits."""
+    h, w = env.layout.shape
+    if h > shape[0] or w > shape[1]:
+        raise ValueError(f"layout {env.layout.name!r} {env.layout.shape} does not fit {shape}")
+    obs = np.zeros((6, *shape), dtype=np.float32)
+    obs[WALLS] = 1.0  # padding outside the maze counts as wall
+    obs[WALLS, :h, :w] = ~env.layout.open
+    obs[FOOD, :h, :w] = env.food
+    obs[CAPSULES, :h, :w] = env.capsules
+    obs[(PACMAN, *env.pacman)] = 1.0
+    for g in env.ghosts:
+        if not g.in_house:
+            obs[(SCARED_GHOSTS if g.scared else GHOSTS, *g.pos)] = 1.0
+    return obs
+
+
+__all__ = [
+    "observe","PacmanEnv", "ACTIONS", "CHANNEL_NAMES", "DEFAULT_REWARDS", "UNREACHABLE"]

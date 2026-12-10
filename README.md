@@ -79,7 +79,7 @@ nearest food, whether the move eats food (only when no ghost is next to it), gho
     --layout medium classic heldout_a heldout_b
 ```
 
-`pacman_rl/evaluate.py` is the one evaluation for every agent (`--agent random | greedy | linear`):
+`pacman_rl/evaluate.py` is the one evaluation for every agent (`--agent random | greedy | linear | dqn`):
 100 games with fixed seeds, reporting win rate, mean ± std return, score and steps.
 
 First results (trained on `medium` only, 500 games, seed 0; 100 test games per maze):
@@ -95,3 +95,31 @@ First results (trained on `medium` only, 500 games, seed 0; 100 test games per m
 Win rates. The linear agent learns within the first few dozen games and transfers to mazes it
 never saw; it scores higher than greedy because it learns to chase scared ghosts.
 Chasing ghosts are hard for both, which is where the DQN has room to do better.
+
+## DQN
+
+`pacman_rl/dqn.py`: a CNN (3 conv layers → 256 → 4 Q-values) on the 6-channel grid, padded
+to 31×28 so one network can play every maze. Training uses a replay buffer (100k transitions,
+bit-packed), a target network (synced every 2k steps), Double DQN targets, Huber loss, rewards
+scaled by 0.01, ε decaying from 1 to 0.05 over the first 30% of steps, and action masking
+(walls are never chosen or used as targets). `--dueling` switches to a dueling head.
+
+```bash
+# train (writes runs/dqn_medium_random_s0/: model.pt, curve.csv, eval.csv, curve.png)
+.venv/bin/python -m pacman_rl.dqn --layout medium --steps 300000 --seed 0
+
+.venv/bin/python -m pacman_rl.evaluate --agent dqn \
+    --weights runs/dqn_medium_random_s0/model.pt --layout medium classic heldout_a heldout_b
+```
+
+Device: picks CUDA, then Apple's MPS, then CPU (`--device` to override). Training updates run
+there; moves are picked by a CPU copy of the network, because one-state forward passes are faster
+on CPU. On an Apple Silicon Mac 300k steps take about 20 minutes. `DQNTrainer.compute_loss` is
+where the kickstarting loss will go.
+
+First DQN result (medium, random ghosts, 300k steps ≈ 27 min on an M-series Mac, seed 0):
+0% wins on every maze, but a mean return of 658 on medium (vs. 1415 for the linear agent).
+It clears about 87% of the pellets (median 12 of 93 left), then wanders until the step limit
+(32 of 50 games) or gets caught (18 of 50). It hasn't learned to find the last few far-away
+pellets, which the linear agent's `closest_food` feature gives it for free. That gap is
+what kickstarting from the linear agent is meant to close.
