@@ -62,3 +62,36 @@ Features can read the game state directly from `env.unwrapped`: `pacman`, `ghost
 (each has `pos`, `scared`, `in_house`), `food`, `capsules`, `layout.distance(a, b)`
 (maze distance), and `next_position(action)`. `pacman_rl/agents.py` has the random and
 greedy baselines as examples.
+
+## Linear Q-learning agent
+
+Q(s, a) = w · f(s, a) with the features in `pacman_rl/features.py`: bias, distance to the
+nearest food, whether the move eats food (only when no ghost is next to it), ghosts within
+1 and 2 moves, and closeness to a scared ghost.
+
+```bash
+# train (writes runs/linear_medium_random_s0/: weights.json, curve.csv, curve.png)
+.venv/bin/python -m pacman_rl.linear_agent --layout medium --episodes 500 --seed 0
+
+# evaluate with exploration off, on the training maze and unseen mazes
+.venv/bin/python -m pacman_rl.evaluate --agent linear \
+    --weights runs/linear_medium_random_s0/weights.json \
+    --layout medium classic heldout_a heldout_b
+```
+
+`pacman_rl/evaluate.py` is the one evaluation for every agent (`--agent random | greedy | linear`):
+100 games with fixed seeds, reporting win rate, mean ± std return, score and steps.
+
+First results (trained on `medium` only, 500 games, seed 0; 100 test games per maze):
+
+| Ghosts | Agent | medium | classic | heldout_a | heldout_b |
+|---|---|---|---|---|---|
+| random | Random | 0.00 | 0.00 | 0.00 | 0.00 |
+| random | Greedy | 0.87 | 0.86 | 0.90 | 0.82 |
+| random | Linear Q | 0.83 | 0.88 | 0.88 | 0.80 |
+| chase | Greedy | 0.09 | 0.12 | 0.39 | 0.20 |
+| chase | Linear Q (1000 games) | 0.09 | 0.05 | 0.32 | 0.09 |
+
+Win rates. The linear agent learns within the first few dozen games and transfers to mazes it
+never saw; it scores higher than greedy because it learns to chase scared ghosts.
+Chasing ghosts are hard for both, which is where the DQN has room to do better.

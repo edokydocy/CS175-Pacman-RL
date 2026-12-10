@@ -2,3 +2,4 @@
 /cs175_pacman_rl_proposal_slides.pptx.pdf
 __pycache__/
 .pytest_cache/
+/runs/

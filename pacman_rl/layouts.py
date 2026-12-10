@@ -196,6 +196,12 @@ class Layout:
             return int(UNREACHABLE)
         return int(self._distances[i, j])
 
+    def distances_from(self, pos: tuple[int, int]) -> np.ndarray:
+        """Maze distance from ``pos`` to every open tile, in the order of
+        ``grid[layout.open]`` (row-major), so ``d[food[layout.open]]`` gives
+        the distances to every pellet."""
+        return self._distances[self._index[pos]]
+
     @cached_property
     def exit_distance(self) -> np.ndarray:
         """Distance from each non-wall tile to the nearest open tile.
