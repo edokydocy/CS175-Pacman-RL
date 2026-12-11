@@ -175,15 +175,21 @@ checkpoint with exploration off in the original game, using 100 games per maze (
 10000–10099). This keeps returns comparable across reward schemes. The 20-game checks
 during training use different seeds.
 
-| Run on `medium` | Wins | Mean return | Mean pellets left | Timeout | Caught |
-|---|---:|---:|---:|---:|---:|
-| Stock DQN | 0% | 658 | — | — | — |
-| A | **69%** | 1,101.90 | 6.03 | 4% | 27% |
-| B | 66% | 1,109.40 | 4.55 | 1% | 33% |
-| C | 43% | 756.31 | 10.40 | 14% | 43% |
-| D | 44% | 815.58 | 4.99 | 11% | 45% |
+| Run on `medium` | Training time | Wins | Mean return | Mean pellets left | Timeout | Caught |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock DQN | ~27 min | 0% | 658 | — | — | — |
+| A | 16 min 49 s | **69%** | 1,101.90 | 6.03 | 4% | 27% |
+| B | 15 min 24 s | 66% | 1,109.40 | 4.55 | 1% | 33% |
+| C | 16 min 57 s | 43% | 756.31 | 10.40 | 14% | 43% |
+| D | 17 min 02 s | 44% | 815.58 | 4.99 | 11% | 45% |
 
 The stock row uses the results reported above. Dashes mark metrics that were not reported.
+
+**Hardware and timing.** The stock DQN ran on an Apple silicon Mac. A–D shared one
+NVIDIA GeForce RTX 3080 Ti Laptop GPU, with up to four runs training concurrently.
+Each A–D time includes the periodic 20-game evaluations and excludes the separate
+100-game tests. Hardware and GPU sharing affect elapsed time, so these timings cannot
+establish a speedup from reward shaping. We compare win rates at the same 300k-step budget.
 
 The two +1,000 variants won the most games. At a fixed +20 per ghost, increasing the
 clear bonus from +1,000 to +2,000 or +5,000 coincided with more captures and timeouts.
