@@ -117,9 +117,22 @@ there; moves are picked by a CPU copy of the network, because one-state forward 
 on CPU. On an Apple Silicon Mac 300k steps take about 20 minutes. `DQNTrainer.compute_loss` is
 where the kickstarting loss will go.
 
-First DQN result (medium, random ghosts, 300k steps ≈ 27 min on an M-series Mac, seed 0):
-0% wins on every maze, but a mean return of 658 on medium (vs. 1415 for the linear agent).
-It clears about 87% of the pellets (median 12 of 93 left), then wanders until the step limit
-(32 of 50 games) or gets caught (18 of 50). It hasn't learned to find the last few far-away
-pellets, which the linear agent's `closest_food` feature gives it for free. That gap is
-what kickstarting from the linear agent is meant to close.
+To keep training a saved run (here up to 1M total steps):
+
+```bash
+.venv/bin/python -m pacman_rl.dqn --resume runs/dqn_medium_random_s0/model.pt --steps 1000000
+```
+
+First DQN results (trained on medium, random ghosts, seed 0; 100 test games per maze):
+
+| Agent | Training | medium | classic | heldout_a | heldout_b |
+|---|---|---|---|---|---|
+| Linear Q | 500 games (~5 s) | 0.83 (1415) | 0.88 (3367) | 0.88 (1718) | 0.80 (1790) |
+| DQN | 300k steps (~27 min) | 0.00 (658) | 0.00 (−307) | 0.00 (257) | 0.00 (280) |
+| DQN | 1M steps (~1.5 h) | 0.21 (899) | 0.00 (−189) | 0.00 (13) | 0.00 (402) |
+
+Win rate (mean return). At 300k steps the DQN clears about 87% of the pellets but never
+finds the last few far-away ones (the linear agent's `closest_food` feature gives it that for
+free). It first wins a game around 560k steps and reaches 21% at 1M, but it doesn't transfer
+to mazes it never trained on. That slow start and poor transfer are what kickstarting from the
+linear agent is meant to fix.

@@ -170,6 +170,7 @@ class DQNConfig:
     eps_start: float = 1.0
     eps_end: float = 0.05
     eps_fraction: float = 0.3  # share of training spent decaying epsilon
+    eps_decay_steps: int | None = None  # overrides eps_fraction (set when resuming)
     reward_scale: float = 0.01  # rewards are in the hundreds; keep targets near 1
     double: bool = True
     dueling: bool = False
@@ -213,7 +214,8 @@ class DQNTrainer:
             self.actor.load_state_dict({k: v.cpu() for k, v in self.online.state_dict().items()})
 
     def epsilon(self, step: int) -> float:
-        frac = min(1.0, step / max(1, self.cfg.eps_fraction * self.cfg.steps))
+        decay = self.cfg.eps_decay_steps or self.cfg.eps_fraction * self.cfg.steps
+        frac = min(1.0, step / max(1, decay))
         return self.cfg.eps_start + frac * (self.cfg.eps_end - self.cfg.eps_start)
 
     def compute_loss(self, batch) -> torch.Tensor:
@@ -253,17 +255,35 @@ class DQNTrainer:
         self.actor.train()
         return rows
 
-    def run(self, out: Path):
+    def load_checkpoint(self, path: Path) -> int:
+        """Load weights (and optimizer state, if saved) to continue a run.
+        Returns the step the checkpoint was saved at."""
+        ckpt = torch.load(path, map_location=self.device, weights_only=False)
+        self.online.load_state_dict(ckpt["model"])
+        self.target.load_state_dict(ckpt.get("target", ckpt["model"]))
+        if "optimizer" in ckpt:
+            self.opt.load_state_dict(ckpt["optimizer"])
+        self.sync_actor()
+        return int(ckpt["step"])
+
+    def run(self, out: Path, start_step: int = 0):
         cfg = self.cfg
         out.mkdir(parents=True, exist_ok=True)
-        print(f"training on {self.device}: {cfg.layouts}, {cfg.steps} steps")
         env, buffer = self.env, self.buffer
-        obs, _ = env.reset(seed=cfg.seed)
-        ep_return, episode, losses = 0.0, 0, []
-        ep_rows, eval_rows = [], []
+        ep_rows, eval_rows = _read_csv(out / "curve.csv"), _read_csv(out / "eval.csv")
+        if start_step:
+            ep_rows = [r for r in ep_rows if r["step"] <= start_step]
+            eval_rows = [r for r in eval_rows if r["step"] <= start_step]
+            print(f"resuming at step {start_step} (replay buffer refills for {cfg.learning_starts} steps)")
+        else:
+            ep_rows, eval_rows = [], []
+        print(f"training on {self.device}: {cfg.layouts}, up to {cfg.steps} steps")
+        obs, _ = env.reset(seed=cfg.seed + start_step)
+        ep_return, losses = 0.0, []
+        episode = ep_rows[-1]["episode"] if ep_rows else 0
         start = time.time()
 
-        for step in range(1, cfg.steps + 1):
+        for step in range(start_step + 1, cfg.steps + 1):
             self.agent.epsilon = self.epsilon(step)
             action = self.agent.act(env)
             next_obs, reward, terminated, truncated, info = env.step(action)
@@ -280,7 +300,7 @@ class DQNTrainer:
                 obs, _ = env.reset()
                 ep_return = 0.0
 
-            if step >= cfg.learning_starts and step % cfg.train_every == 0:
+            if buffer.size >= cfg.learning_starts and step % cfg.train_every == 0:
                 losses.append(self.learn())
             if step % cfg.actor_sync == 0:
                 self.sync_actor()
@@ -300,15 +320,19 @@ class DQNTrainer:
                     flush=True,
                 )
                 self.save(out / "model.pt", step)
+                self._write(out, ep_rows, eval_rows, quiet=True)  # so progress can be checked mid-run
 
         self._write(out, ep_rows, eval_rows)
         return self.agent
 
     def save(self, path: Path, step: int):
-        cfg = asdict(self.cfg)
-        torch.save({"model": self.online.state_dict(), "config": cfg, "step": step}, path)
+        torch.save(
+            {"model": self.online.state_dict(), "target": self.target.state_dict(),
+             "optimizer": self.opt.state_dict(), "config": asdict(self.cfg), "step": step},
+            path,
+        )
 
-    def _write(self, out: Path, ep_rows, eval_rows):
+    def _write(self, out: Path, ep_rows, eval_rows, quiet: bool = False):
         for name, rows in (("curve.csv", ep_rows), ("eval.csv", eval_rows)):
             if rows:
                 with open(out / name, "w", newline="") as fh:
@@ -320,7 +344,21 @@ class DQNTrainer:
 
             plot_curve(ep_rows, out / "curve.png",
                        title=f"DQN on {', '.join(self.cfg.layouts)} (seed {self.cfg.seed})", window=100)
-        print(f"saved {out}/model.pt, curve.csv, eval.csv, curve.png")
+        if not quiet:
+            print(f"saved {out}/model.pt, curve.csv, eval.csv, curve.png")
+
+
+def _read_csv(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    with open(path, newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    for r in rows:
+        for k, v in r.items():
+            if k == "layout":
+                continue
+            r[k] = v == "True" if v in ("True", "False") else (float(v) if "." in v else int(v))
+    return rows
 
 
 def main():
@@ -341,7 +379,21 @@ def main():
     p.add_argument("--eval-every", type=int, default=d.eval_every)
     p.add_argument("--device", default=d.device, help="auto, cpu, cuda or mps")
     p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--resume", type=Path, help="model.pt to keep training; --steps is then the new total")
     a = p.parse_args()
+
+    if a.resume:
+        ckpt = torch.load(a.resume, map_location="cpu", weights_only=False)
+        saved = ckpt["config"]
+        saved["obs_shape"] = tuple(saved["obs_shape"])
+        old_decay = saved.get("eps_decay_steps") or saved["eps_fraction"] * saved["steps"]
+        cfg = DQNConfig(**{**saved, "steps": a.steps, "eps_decay_steps": int(old_decay), "device": a.device})
+        trainer = DQNTrainer(cfg)
+        step = trainer.load_checkpoint(a.resume)
+        if a.steps <= step:
+            raise SystemExit(f"checkpoint is already at step {step}; pass a larger --steps")
+        trainer.run(a.out or a.resume.parent, start_step=step)
+        return
     cfg = DQNConfig(
         layouts=a.layout, ghost_policy=a.ghosts, steps=a.steps, seed=a.seed, lr=a.lr, gamma=a.gamma,
         batch_size=a.batch_size, buffer_size=a.buffer_size, eps_fraction=a.eps_fraction,
