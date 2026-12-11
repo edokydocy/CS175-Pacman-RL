@@ -1,0 +1,27 @@
+{
+  "features": [
+    "bias",
+    "closest_food",
+    "eats_food",
+    "ghosts_1_step",
+    "ghosts_2_steps",
+    "scared_ghost_near"
+  ],
+  "weights": [
+    1148.579719769749,
+    -53.77880814340374,
+    577.2751381559674,
+    -414.029173554966,
+    -407.58746177145485,
+    700.2545371875098
+  ],
+  "layouts": [
+    "medium"
+  ],
+  "episodes": 500,
+  "seed": 0,
+  "alpha": 0.05,
+  "gamma": 0.95,
+  "epsilon": 0.05,
+  "ghost_policy": "random"
+}

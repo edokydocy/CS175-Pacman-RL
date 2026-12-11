@@ -20,6 +20,36 @@ See `requirements.txt`, then:
 .venv/bin/python -m pacman_rl.play --agent greedy --layout medium
 ```
 
+## Trained models and results
+
+The trained agents are in `models/`, so you can test them without retraining. Each was
+trained on `medium` with random ghosts and seed 0. The `.pt` files hold only the network
+weights and settings, not the optimizer state, so they can't resume training.
+
+| File | Agent | Wins on `medium` (100 test games) |
+|---|---|---:|
+| `models/linear_q.json` | Linear Q-learning, 500 games | 83% |
+| `models/dqn_300k.pt` | DQN, 300k steps | 0% |
+| `models/dqn_1m.pt` | DQN, 1M steps | 21% |
+| `models/dqn_kickstarted_300k.pt` | Kickstarted DQN, 300k steps | 17% |
+
+```bash
+.venv/bin/python -m pacman_rl.evaluate --agent dqn --weights models/dqn_1m.pt \
+    --layout medium classic heldout_a heldout_b
+```
+
+`results/` has the data behind our report:
+
+- `test_results.csv`: every agent on every maze (100 games each, seeds 10000–10099).
+  It lists win rate, mean return, score, steps, share of pellets eaten and timeouts.
+- `training/`: the training logs. `*_eval.csv` holds the 20-game checks every 10k steps,
+  `*_episodes.csv` one row per training game, and `linear_q_curve.csv` the linear agent's
+  500 games.
+- `figures/`: the report's figures (mazes, learning curves, win rates).
+
+The reward-shaping models (A–D) are not included. See
+[Reproducing the comparison](#reproducing-the-comparison) to retrain them.
+
 ## Using the environment
 
 ```python

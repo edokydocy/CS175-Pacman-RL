@@ -1,0 +1,25 @@
+agent,maze,win_rate,mean_return,mean_score,mean_steps,pellets_eaten,timeout_rate
+Random,medium,0.0,-433.4,116.8,49.2,0.125,0.0
+Random,classic,0.0,-379.3,274.7,148.0,0.093,0.0
+Random,heldout_a,0.0,-405.4,161.5,64.9,0.151,0.0
+Random,heldout_b,0.0,-382.9,177.4,58.4,0.158,0.0
+Greedy,medium,0.87,1399.4,1254.2,133.8,0.937,0.0
+Greedy,classic,0.86,3176.4,3410.1,408.2,0.938,0.0
+Greedy,heldout_a,0.9,1578.0,1420.9,149.4,0.931,0.0
+Greedy,heldout_b,0.82,1590.8,1518.3,156.0,0.948,0.0
+Linear Q,medium,0.83,1415.2,1307.9,134.7,0.922,0.0
+Linear Q,classic,0.88,3367.4,3586.9,415.5,0.95,0.0
+Linear Q,heldout_a,0.88,1718.2,1590.4,159.7,0.944,0.0
+Linear Q,heldout_b,0.8,1789.5,1733.8,159.8,0.918,0.0
+DQN 300k,medium,0.0,658.3,1330.4,382.1,0.81,0.61
+DQN 300k,classic,0.0,-307.3,340.5,115.8,0.099,0.0
+DQN 300k,heldout_a,0.0,257.0,1031.6,264.1,0.58,0.14
+DQN 300k,heldout_b,0.0,274.2,1031.9,232.7,0.571,0.08
+DQN 1M,medium,0.21,898.9,1454.6,353.2,0.915,0.37
+DQN 1M,classic,0.0,-189.0,516.9,172.9,0.144,0.0
+DQN 1M,heldout_a,0.0,13.0,777.4,246.4,0.526,0.1
+DQN 1M,heldout_b,0.0,401.5,1158.7,187.2,0.577,0.01
+Kickstarted DQN 300k,medium,0.17,814.6,1377.3,364.2,0.86,0.45
+Kickstarted DQN 300k,classic,0.0,-321.5,438.9,216.9,0.131,0.0
+Kickstarted DQN 300k,heldout_a,0.0,216.9,954.4,304.0,0.631,0.29
+Kickstarted DQN 300k,heldout_b,0.0,17.0,696.7,147.7,0.461,0.0
