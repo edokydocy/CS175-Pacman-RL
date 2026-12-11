@@ -136,3 +136,75 @@ finds the last few far-away ones (the linear agent's `closest_food` feature give
 free). It first wins a game around 560k steps and reaches 21% at 1M, but it doesn't transfer
 to mazes it never trained on. That slow start and poor transfer are what kickstarting from the
 linear agent is meant to fix.
+
+## Reward Shaping DQN
+
+At 300k steps, the stock DQN ate about 87% of the pellets on `medium` but cleared the board
+in 0 of 100 games. We tested whether changing the training rewards could help the same CNN
+finish the maze. In the original game, eating one scared ghost pays as much as eating 20
+pellets. The last pellet also pays the same +10 as the first, even when reaching it means
+crossing a long stretch of empty cells.
+
+We made each pellet worth more as the board emptied. If Pac-Man has already eaten `k` of
+the 93 pellets on `medium`, the next pellet pays **20 + 80 × (k / 92)⁴**. That gives +20
+for the first pellet, +25 halfway through, and +100 for the last, plus a separate bonus
+for clearing the board. We kept the step cost (−1), capture penalty (−500), observations,
+network and Double DQN updates unchanged.
+
+### Comparing the rewards
+
+A and B isolate the reward for eating a scared ghost. B, C and D hold that reward at +20
+and vary the clear bonus. All four use the same increasing pellet reward.
+
+| Run | Scared ghost | Clear bonus | Wins at 140k | Mean pellets left at 140k | Code and tests |
+|---|---:|---:|---:|---:|---|
+| A | 0 | +1,000 | 5% | 8.40 | [`dqn_reward_shaping_ghost_0`](pacman_rl/dqn_reward_shaping_ghost_0.py) · [test A](tests/test_dqn_reward_shaping_ghost_0.py) |
+| B | +20 | +1,000 | **22%** | 7.14 | [`dqn_reward_shaping_ghost_20`](pacman_rl/dqn_reward_shaping_ghost_20.py) · [test B](tests/test_dqn_reward_shaping_ghost_20.py) |
+| C | +20 | +2,000 | 10% | 9.27 | [`dqn_experiment_c`](pacman_rl/dqn_experiment_c.py) · [test C](tests/test_dqn_experiment_c.py) |
+| D | +20 | +5,000 | 1% | 6.37 | [`dqn_experiment_d`](pacman_rl/dqn_experiment_d.py) · [test D](tests/test_dqn_experiment_d.py) |
+
+In the 140k pilot, D left the fewest pellets on average but was caught in 72 of 100 games.
+B cleared the board most often. We therefore used win rate as the main measure and kept
+all four settings for the 300k comparison.
+
+### Results at 300k steps
+
+We trained each 300k run from scratch on `medium` with random ghosts and seed 0. As in the
+stock 300k run, ε decayed from 1 to 0.05 over the first 90k steps. We evaluated the final
+checkpoint with exploration off in the original game, using 100 games per maze (seeds
+10000–10099). This keeps returns comparable across reward schemes. The 20-game checks
+during training use different seeds.
+
+| Run on `medium` | Wins | Mean return | Mean pellets left | Timeout | Caught |
+|---|---:|---:|---:|---:|---:|
+| Stock DQN | 0% | 658 | — | — | — |
+| A | **69%** | 1,101.90 | 6.03 | 4% | 27% |
+| B | 66% | 1,109.40 | 4.55 | 1% | 33% |
+| C | 43% | 756.31 | 10.40 | 14% | 43% |
+| D | 44% | 815.58 | 4.99 | 11% | 45% |
+
+The stock row uses the results reported above. Dashes mark metrics that were not reported.
+
+The two +1,000 variants won the most games. At a fixed +20 per ghost, increasing the
+clear bonus from +1,000 to +2,000 or +5,000 coincided with more captures and timeouts.
+B and D ate almost the same number of pellets per game (88.45 and 88.01), yet B finished
+22 more boards. A won three more games than B. With just one training seed per setting,
+that small gap is weak evidence for choosing between 0 and +20 per ghost.
+
+**Transfer to unseen mazes.** Across the four variants, none of the 1,200 games on
+`classic`, `heldout_a` and `heldout_b` ended in a win. Reward shaping helped the agents
+finish the training maze, but we saw no improvement in win rate on unseen layouts.
+
+### Reproducing the comparison
+
+```bash
+python -m pacman_rl.reward_study train 300k
+python -m pacman_rl.reward_study evaluate 300k
+```
+
+Append `--variants ghost20_clear1000` to both commands to run B alone. Each variant has
+its own directory under `runs/reward_study/`. The shared reward logic is in
+[`dqn_reward_shaping.py`](pacman_rl/dqn_reward_shaping.py). The
+[study runner](pacman_rl/reward_study.py) handles training and evaluation for all four
+variants. Its [tests](tests/test_reward_study.py) check the settings, checkpoint handling
+and agreement with the stock evaluation.
