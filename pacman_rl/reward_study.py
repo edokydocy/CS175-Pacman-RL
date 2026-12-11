@@ -45,8 +45,11 @@ def config(variant, budget, device):
 
 def check_model(path, variant, budget):
     ckpt = torch.load(path, map_location="cpu", weights_only=True)
-    expected = config(variant, budget, ckpt["config"]["device"])
-    if ckpt["step"] != expected.steps or ckpt["config"] != asdict(expected):
+    expected = asdict(config(variant, budget, ckpt["config"]["device"]))
+    # Checkpoints saved before kickstarting was added lack its settings; they trained with the defaults.
+    kick_defaults = {k: v for k, v in expected.items() if k == "teacher" or k.startswith("kick_")}
+    saved = {**kick_defaults, **ckpt["config"]}
+    if ckpt["step"] != expected["steps"] or saved != expected:
         raise ValueError(f"{path} is not the completed {variant} {budget} checkpoint")
     if "optimizer" not in ckpt or "target" not in ckpt:
         raise ValueError(f"{path} lacks optimizer or target state")

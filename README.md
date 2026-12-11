@@ -214,3 +214,32 @@ its own directory under `runs/reward_study/`. The shared reward logic is in
 [study runner](pacman_rl/reward_study.py) handles training and evaluation for all four
 variants. Its [tests](tests/test_reward_study.py) check the settings, checkpoint handling
 and agreement with the stock evaluation.
+
+## Kickstarted DQN (our method)
+
+The DQN trains with an extra loss, `L = L_TD + λ(t) · L_kick`. `L_kick` is the cross-entropy
+between the frozen linear agent's chosen move and the DQN's softmax over legal moves
+(Q / 0.1). The weight λ starts at 1 and fades linearly to 0 over the first 25% of training;
+after that it's plain DQN.
+
+```bash
+.venv/bin/python -m pacman_rl.dqn --layout medium --steps 300000 --seed 0 \
+    --teacher runs/linear_medium_random_s0/weights.json
+```
+
+Options for ablations: `--no-fade` (constant λ, pure imitation), `--kick-lambda`,
+`--kick-fraction` (how long the teacher lasts), and any linear `weights.json` as the teacher
+(weak vs. strong teacher).
+
+First result (medium, random ghosts, seed 0; test win rate over 20 games during training):
+
+| Step | 40k | 60k | 70k | 80k | 140k | 240k | 300k |
+|---|---|---|---|---|---|---|---|
+| λ | 0.47 | 0.20 | 0.07 | 0 | 0 | 0 | 0 |
+| Kickstarted DQN | 0.30 | **0.70** | 0.60 | 0.00 | 0.05 | 0.20 | 0.25 |
+| Plain DQN | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+
+The teacher gets the DQN winning within 40k steps (the plain DQN's first win came around 560k).
+But when λ reaches 0 the win rate collapses to 0, then recovers slowly. After 300k steps, on 100
+test games, it wins 17% on medium (plain DQN at 300k: 0%; at 1M: 21%) and still 0% on the
+held-out mazes. Next: a slower fade and a constant-λ run to see whether the collapse can be avoided.

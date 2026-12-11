@@ -8,6 +8,13 @@ as bootstrap targets).
 Train:
     python -m pacman_rl.dqn --layout medium --steps 300000 --seed 0
 
+Kickstarting (our method): pass a trained linear agent as --teacher. Early in
+training an extra loss pushes the DQN toward the teacher's chosen moves, and
+its weight fades from --kick-lambda to 0 over --kick-fraction of training:
+
+    python -m pacman_rl.dqn --layout medium --steps 300000 --seed 0 \
+        --teacher runs/linear_medium_random_s0/weights.json
+
 This writes runs/dqn_<layout>_<ghosts>_s<seed>/ with model.pt, curve.csv,
 eval.csv and curve.png. Evaluate with:
     python -m pacman_rl.evaluate --agent dqn --weights runs/.../model.pt --layout medium heldout_a
@@ -83,12 +90,16 @@ class ReplayBuffer:
         self.rewards = np.zeros(capacity, dtype=np.float32)
         self.dones = np.zeros(capacity, dtype=np.float32)
         self.next_masks = np.zeros((capacity, 4), dtype=bool)
+        self.masks = np.zeros((capacity, 4), dtype=bool)
+        self.teacher_actions = np.full(capacity, -1, dtype=np.int64)  # -1: no teacher
         self.pos = 0
         self.size = 0
         self.rng = np.random.default_rng(seed)
 
-    def add(self, obs, action, reward, next_obs, done, next_mask):
+    def add(self, obs, action, reward, next_obs, done, next_mask, mask=None, teacher_action=-1):
         i = self.pos
+        self.masks[i] = True if mask is None else mask
+        self.teacher_actions[i] = teacher_action
         self.obs[i] = np.packbits(obs.astype(bool).ravel())
         self.next_obs[i] = np.packbits(next_obs.astype(bool).ravel())
         self.actions[i] = action
@@ -112,6 +123,8 @@ class ReplayBuffer:
             t(self._unpack(self.next_obs[idx])),
             t(self.dones[idx]),
             t(self.next_masks[idx]),
+            t(self.masks[idx]),
+            t(self.teacher_actions[idx]),
         )
 
 
@@ -179,6 +192,13 @@ class DQNConfig:
     eval_episodes: int = 20
     actor_sync: int = 100  # steps between copying GPU weights to the CPU actor
     device: str = "auto"
+    # Kickstarting
+    teacher: str | None = None  # path to a linear agent's weights.json
+    kick_lambda: float = 1.0  # starting weight of the kickstart loss
+    kick_fraction: float = 0.25  # share of training over which the weight fades to 0
+    kick_decay_steps: int | None = None  # overrides kick_fraction (set when resuming)
+    kick_fade: bool = True  # False keeps the weight constant (ablation: pure imitation)
+    kick_temperature: float = 0.1  # student softmax temperature, in scaled-reward units
 
 
 def pick_device(name: str) -> str:
@@ -208,6 +228,22 @@ class DQNTrainer:
         self.actor = QNetwork(cfg.obs_shape, dueling=cfg.dueling) if self.device != "cpu" else self.online
         self.sync_actor()
         self.agent = DQNAgent(self.actor, cfg.obs_shape, "cpu", seed=cfg.seed)
+        self.teacher = None
+        if cfg.teacher:
+            from .linear_agent import LinearQAgent
+
+            self.teacher = LinearQAgent.load(cfg.teacher, epsilon=0.0, seed=cfg.seed)
+        self.step = 0
+        self.last_kick_loss = 0.0
+
+    def kick_weight(self, step: int) -> float:
+        """lambda(t): starts at kick_lambda and fades linearly to 0."""
+        if self.teacher is None:
+            return 0.0
+        if not self.cfg.kick_fade:
+            return self.cfg.kick_lambda
+        decay = self.cfg.kick_decay_steps or self.cfg.kick_fraction * self.cfg.steps
+        return self.cfg.kick_lambda * max(0.0, 1.0 - step / max(1, decay))
 
     def sync_actor(self):
         if self.actor is not self.online:
@@ -219,10 +255,11 @@ class DQNTrainer:
         return self.cfg.eps_start + frac * (self.cfg.eps_end - self.cfg.eps_start)
 
     def compute_loss(self, batch) -> torch.Tensor:
-        """TD loss. Subclasses (e.g. kickstarting) can add terms here."""
-        obs, actions, rewards, next_obs, dones, next_masks = batch
+        """TD loss, plus the kickstart loss while its weight is above 0."""
+        obs, actions, rewards, next_obs, dones, next_masks, masks, teacher_actions = batch
         cfg = self.cfg
-        q = self.online(obs).gather(1, actions.unsqueeze(1)).squeeze(1)
+        q_all = self.online(obs)
+        q = q_all.gather(1, actions.unsqueeze(1)).squeeze(1)
         with torch.no_grad():
             next_q_target = self.target(next_obs)
             if cfg.double:
@@ -231,7 +268,19 @@ class DQNTrainer:
             else:
                 next_q = masked(next_q_target, next_masks).max(dim=1).values
             target = rewards * cfg.reward_scale + cfg.gamma * (1.0 - dones) * next_q
-        return F.smooth_l1_loss(q, target)
+        loss = F.smooth_l1_loss(q, target)
+
+        lam = self.kick_weight(self.step)
+        self.last_kick_loss = 0.0
+        has_teacher = teacher_actions >= 0
+        if lam > 0 and has_teacher.any():
+            # Cross-entropy between the teacher's chosen move and softmax(Q / T)
+            # over the student's legal moves.
+            logits = masked(q_all[has_teacher] / cfg.kick_temperature, masks[has_teacher])
+            kick = F.cross_entropy(logits, teacher_actions[has_teacher])
+            self.last_kick_loss = float(kick)
+            loss = loss + lam * kick
+        return loss
 
     def learn(self):
         batch = self.buffer.sample(self.cfg.batch_size, self.device)
@@ -285,9 +334,12 @@ class DQNTrainer:
 
         for step in range(start_step + 1, cfg.steps + 1):
             self.agent.epsilon = self.epsilon(step)
+            self.step = step
+            mask = env.action_masks()
+            teacher_action = self.teacher.greedy_action(env) if self.teacher is not None else -1
             action = self.agent.act(env)
             next_obs, reward, terminated, truncated, info = env.step(action)
-            buffer.add(obs, action, reward, next_obs, terminated, env.action_masks())
+            buffer.add(obs, action, reward, next_obs, terminated, env.action_masks(), mask, teacher_action)
             obs = next_obs
             ep_return += reward
 
@@ -312,8 +364,9 @@ class DQNTrainer:
                 eval_rows += rows
                 recent = ep_rows[-50:]
                 wins = " ".join(f"{r['layout']} {r['win_rate']:.2f}" for r in rows)
+                kick = f"kick {self.kick_weight(step):.2f}/{self.last_kick_loss:.3f}  " if self.teacher else ""
                 print(
-                    f"step {step:7d}  eps {self.epsilon(step):.2f}  "
+                    f"step {step:7d}  eps {self.epsilon(step):.2f}  {kick}"
                     f"train return {np.mean([r['return'] for r in recent]) if recent else 0:7.1f}  "
                     f"eval win {wins}  loss {np.mean(losses[-500:]) if losses else 0:.4f}  "
                     f"({time.time() - start:.0f}s)",
@@ -342,8 +395,9 @@ class DQNTrainer:
         if ep_rows:
             from .linear_agent import plot_curve
 
+            name = "Kickstarted DQN" if self.teacher else "DQN"
             plot_curve(ep_rows, out / "curve.png",
-                       title=f"DQN on {', '.join(self.cfg.layouts)} (seed {self.cfg.seed})", window=100)
+                       title=f"{name} on {', '.join(self.cfg.layouts)} (seed {self.cfg.seed})", window=100)
         if not quiet:
             print(f"saved {out}/model.pt, curve.csv, eval.csv, curve.png")
 
@@ -378,6 +432,11 @@ def main():
     p.add_argument("--dueling", action="store_true")
     p.add_argument("--eval-every", type=int, default=d.eval_every)
     p.add_argument("--device", default=d.device, help="auto, cpu, cuda or mps")
+    p.add_argument("--teacher", help="linear agent weights.json to kickstart from")
+    p.add_argument("--kick-lambda", type=float, default=d.kick_lambda)
+    p.add_argument("--kick-fraction", type=float, default=d.kick_fraction)
+    p.add_argument("--kick-temperature", type=float, default=d.kick_temperature)
+    p.add_argument("--no-fade", action="store_true", help="keep the kickstart weight constant (ablation)")
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--resume", type=Path, help="model.pt to keep training; --steps is then the new total")
     a = p.parse_args()
@@ -387,7 +446,9 @@ def main():
         saved = ckpt["config"]
         saved["obs_shape"] = tuple(saved["obs_shape"])
         old_decay = saved.get("eps_decay_steps") or saved["eps_fraction"] * saved["steps"]
-        cfg = DQNConfig(**{**saved, "steps": a.steps, "eps_decay_steps": int(old_decay), "device": a.device})
+        old_kick = saved.get("kick_decay_steps") or saved.get("kick_fraction", 0.25) * saved["steps"]
+        cfg = DQNConfig(**{**saved, "steps": a.steps, "eps_decay_steps": int(old_decay),
+                           "kick_decay_steps": int(old_kick), "device": a.device})
         trainer = DQNTrainer(cfg)
         step = trainer.load_checkpoint(a.resume)
         if a.steps <= step:
@@ -398,9 +459,11 @@ def main():
         layouts=a.layout, ghost_policy=a.ghosts, steps=a.steps, seed=a.seed, lr=a.lr, gamma=a.gamma,
         batch_size=a.batch_size, buffer_size=a.buffer_size, eps_fraction=a.eps_fraction,
         target_update=a.target_update, double=not a.no_double, dueling=a.dueling,
-        eval_every=a.eval_every, device=a.device,
+        eval_every=a.eval_every, device=a.device, teacher=a.teacher, kick_lambda=a.kick_lambda,
+        kick_fraction=a.kick_fraction, kick_temperature=a.kick_temperature, kick_fade=not a.no_fade,
     )
-    out = a.out or Path("runs") / f"dqn_{'+'.join(a.layout)}_{a.ghosts}_s{a.seed}"
+    kind = "dqn" if not a.teacher else ("dqn_kick" if not a.no_fade else "dqn_kick_nofade")
+    out = a.out or Path("runs") / f"{kind}_{'+'.join(a.layout)}_{a.ghosts}_s{a.seed}"
     DQNTrainer(cfg).run(out)
 
 
